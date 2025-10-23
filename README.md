@@ -2,6 +2,8 @@
 
 A basic skeleton for LangChain SDK with Node.js and TypeScript.
 
+https://github.com/Unstructured-IO/unstructured-api
+
 ## Setup
 
 1. Install dependencies:
@@ -19,5 +21,7 @@ cp env.example .env
 Run the app:
 ```bash
 npm run docker:up
-npm run dev
+npm run dev unstructured
+npm run dev pdfloader
+npm run dev multimodal
 ```
