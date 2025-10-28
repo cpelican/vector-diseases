@@ -1,0 +1,6 @@
+{
+  "esbuild": {
+    "format": "esm",
+    "target": "node18"
+  }
+}

@@ -1,26 +1,26 @@
 import 'dotenv/config';
-import { PDFLoader } from "langchain/document_loaders/fs/pdf";
-import { UnstructuredLoader } from "langchain/document_loaders/fs/unstructured";
+import { fromPath } from 'pdf2pic';
 import { ChatOpenAI } from '@langchain/openai';
 import { HumanMessage } from '@langchain/core/messages';
-import * as fs from 'fs';
-import * as path from 'path';
-import { UnstructuredDocument } from './utils/UnstructuredDocument';
+import { runUnstructured } from './utils/UnstructuredDocument';
+import { runMuPDF } from './utils/Mupdf';
+import { runPDFLoader } from './utils/PdfLoader';
 
-type ProcessingMethod = 'pdfloader' | 'unstructured' | 'multimodal';
+type ProcessingMethod = 'pdfloader' | 'unstructured' | 'multimodal' | 'mupdf';
 
 // Basic LangChain skeleton
 async function main(): Promise<void> {
   // Get command line argument
   const method = process.argv[2] as ProcessingMethod;
 
-  if (!method || !['pdfloader', 'unstructured', 'multimodal'].includes(method)) {
+  if (!method || !['pdfloader', 'unstructured', 'multimodal', 'mupdf'].includes(method)) {
     console.log('Usage: npm run dev <method>');
     console.log('Methods:');
     console.log('  pdfloader    - Basic PDF text extraction');
     console.log('  unstructured - Advanced layout analysis with Unstructured API');
     console.log('  multimodal   - Vision-based analysis with GPT-4o');
-    console.log('\nExample: npm run dev unstructured');
+    console.log('  mupdf        - MuPDF-based image and text separation');
+    console.log('\nExample: npm run dev mupdf');
     process.exit(1);
   }
 
@@ -36,32 +36,15 @@ async function main(): Promise<void> {
     case 'multimodal':
       await runMultimodal();
       break;
+    case 'mupdf':
+      await runMuPDF();
+      break;
   }
 }
 
-async function runPDFLoader(): Promise<void> {
-  console.log('📄 Running PDFLoader (Basic text extraction)...\n');
 
-  const loader = new PDFLoader('src/pdf/SP15.pdf');
-  const docs = await loader.load();
-  console.log(`Extracted ${docs.length} text documents`);
-
-  // Show first few documents
-  docs.slice(0, 3).forEach((doc, index) => {
-    console.log(`\nDocument ${index + 1}:`);
-    console.log(`Content: ${doc.pageContent.substring(0, 200)}...`);
-    console.log(`Metadata:`, doc.metadata);
-  });
-}
-
-async function runUnstructured(): Promise<void> {
-  console.log('🔍 Running Unstructured API (Advanced layout analysis)...\n');
-
-  await UnstructuredDocument('https://sia.regione.liguria.it/apps/data/Bollettini/vite/2025/SP15.pdf');
-}
 
 const pdfPageToBase64 = async (pdfPath: string, pageNumber: number): Promise<string> => {
-  const { fromPath } = require('pdf2pic');
 
   const convert = fromPath(pdfPath, {
     density: 100,           // output resolution
@@ -72,8 +55,8 @@ const pdfPageToBase64 = async (pdfPath: string, pageNumber: number): Promise<str
     height: 2000
   });
 
-  const result = await convert(pageNumber, { responseType: "base64" });
-  return result.base64;
+  const result = await convert(pageNumber, true);
+  return result.toString();
 }
 
 async function runMultimodal(): Promise<void> {
@@ -108,5 +91,7 @@ async function runMultimodal(): Promise<void> {
     console.log('Multimodal analysis error:', error);
   }
 }
+
+
 
 main().catch(console.error);

@@ -1,7 +1,7 @@
 
 
 
-export async function UnstructuredDocument(url: string) {
+async function UnstructuredDocument(url: string) {
   try {
 
     console.log('Sending PDF to Unstructured API...');
@@ -99,4 +99,11 @@ export async function UnstructuredDocument(url: string) {
      console.log('UnstructuredLoader not available:', typeof error === 'object' && error !== null && 'message' in error ? error.message : 'Unknown error');
      console.log('To fix: Ensure Docker container is running and accessible');
    }
+}
+
+
+export async function runUnstructured(): Promise<void> {
+  console.log('🔍 Running Unstructured API (Advanced layout analysis)...\n');
+
+  await UnstructuredDocument('https://sia.regione.liguria.it/apps/data/Bollettini/vite/2025/SP15.pdf');
 }
