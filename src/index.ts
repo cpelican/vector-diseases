@@ -5,6 +5,7 @@ import { HumanMessage } from '@langchain/core/messages';
 import { runUnstructured } from './utils/UnstructuredDocument';
 import { runMuPDF } from './utils/Mupdf';
 import { runPDFLoader } from './utils/PdfLoader';
+import { runMultimodal } from './utils/Multimodal';
 
 type ProcessingMethod = 'pdfloader' | 'unstructured' | 'multimodal' | 'mupdf';
 
@@ -42,55 +43,6 @@ async function main(): Promise<void> {
   }
 }
 
-
-
-const pdfPageToBase64 = async (pdfPath: string, pageNumber: number): Promise<string> => {
-
-  const convert = fromPath(pdfPath, {
-    density: 100,           // output resolution
-    saveFilename: "page",
-    savePath: "./temp",
-    format: "png",
-    width: 2000,
-    height: 2000
-  });
-
-  const result = await convert(pageNumber, true);
-  return result.toString();
-}
-
-async function runMultimodal(): Promise<void> {
-  console.log('👁️ Running Multimodal Analysis (Vision-based)...\n');
-
-  if (!process.env.OPENAI_API_KEY) {
-    console.log('❌ OPENAI_API_KEY is required for multimodal analysis');
-    return;
-  }
-
-  try {
-    const llm = new ChatOpenAI({
-      modelName: 'gpt-4o-mini',
-      openAIApiKey: process.env.OPENAI_API_KEY,
-    });
-
-    // For multimodal analysis, you would convert PDF to image first
-    console.log('Multimodal analysis would require PDF-to-image conversion');
-    console.log('This is a placeholder - implement PDF to image conversion for full functionality');
-
-    const base64Image = await pdfPageToBase64('src/pdf/SP15.pdf', 1);
-    const message = new HumanMessage({
-      content: [
-        { type: 'text', text: 'Analyze this PDF page and describe any images, charts, or diagrams you see.' },
-        { type: 'image_url', image_url: { url: `data:image/png;base64,${base64Image}` } }
-      ]
-    });
-    const response = await llm.invoke([message]);
-    console.log('Multimodal analysis:', response.content);
-
-  } catch (error) {
-    console.log('Multimodal analysis error:', error);
-  }
-}
 
 
 

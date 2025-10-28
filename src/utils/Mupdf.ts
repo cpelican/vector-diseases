@@ -1,5 +1,7 @@
+import { HumanMessage } from '@langchain/core/messages';
 import * as fs from 'fs';
 import * as path from 'path';
+import { ChatOpenAI } from '@langchain/openai';
 
 
 interface MuPDFResult {
@@ -24,8 +26,6 @@ export const extractWithMuPDF = async (pdfPath: string): Promise<MuPDFResult> =>
     text: [],
     images: []
   };
-
-  console.log(`Processing ${pageCount} pages...`);
 
   for (let pageNum = 0; pageNum < pageCount; pageNum++) {
     const page = doc.loadPage(pageNum);
@@ -111,6 +111,76 @@ export async function runMuPDF(): Promise<void> {
       fs.writeFileSync(path.join(outputDir, filename), imageBuffer);
       console.log(`💾 Image saved to: ${outputDir}/${filename}`);
     });
+
+    // read the extracted_text.txt file and ask an llm to extract relevant informations and return them as a json object
+    const llm = new ChatOpenAI({
+      modelName: 'gpt-4o-mini',
+      openAIApiKey: process.env.OPENAI_API_KEY!,
+    });
+    const text = fs.readFileSync(path.join(outputDir, 'extracted_text.txt'), 'utf8');
+
+    const message = new HumanMessage({
+      content: [
+        { type: 'text', text: `
+You are a data extraction specialist. Analyze the following Italian agricultural bulletin text and extract structured information about weather forecasts and disease risks for different locations.
+
+TEXT TO ANALYZE:
+${text}
+
+EXTRACTION REQUIREMENTS:
+1. Extract data for EACH location (city/village) mentioned in the text
+2. If information is missing for a field, use null
+3. For dates, use YYYY-MM-DD format
+4. For temperatures, extract numeric values only
+5. For precipitations, extract numeric values in mm
+6. For phenological stages, look for BBCH codes or descriptive stages
+7. For diseases, extract ALL mentioned diseases with their risk levels and recommended products
+
+OUTPUT FORMAT - Return ONLY valid JSON array:
+[
+  {
+    "date": "YYYY-MM-DD",
+    "place": "Location Name",
+    "min_temperature": number,
+    "max_temperature": number,
+    "precipitations": number,
+    "phenological_stage": "BBCH code or stage description",
+    "diseases": [
+      {
+        "risk_level": "low" or "high",
+        "name": "disease name in Italian",
+        "products": ["product1", "product2"]
+      }
+    ]
+  }
+]
+
+EXAMPLE OUTPUT:
+[
+  {
+    "date": "2025-05-21",
+    "place": "Riomaggiore",
+    "min_temperature": 15,
+    "max_temperature": 17,
+    "precipitations": 100,
+    "phenological_stage": "BBCH 65",
+    "diseases": [
+      {
+        "risk_level": "high",
+        "name": "peronospora",
+        "products": ["zeolite", "zolfo bagnabile"]
+      }
+    ]
+  }
+]
+
+IMPORTANT: Return ONLY the JSON array, no additional text or explanations.
+        ` },
+      ]
+    });
+    const response = await llm.invoke([message]);
+    // write the result in a json file
+    fs.writeFileSync(path.join(outputDir, 'extracted_information.json'), response.content.toString());
 
   } catch (error) {
     console.log('MuPDF extraction error:', error);
