@@ -1,9 +1,8 @@
 import { HumanMessage } from '@langchain/core/messages';
 import * as fs from 'fs';
 import * as path from 'path';
+import { z } from "zod";
 import { ChatOpenAI } from '@langchain/openai';
-
-
 interface MuPDFResult {
   text: string[];
   images: Array<{
@@ -15,6 +14,26 @@ interface MuPDFResult {
     bbox: { x0: number; y0: number; x1: number; y1: number };
   }>;
 }
+
+const diseaseSchema = z.object({
+  risk_level: z.enum(['low', 'high']).describe('Risk level of the disease'),
+  name: z.string().describe('Name of the disease in Italian'),
+  products: z.array(z.string()).describe('Products to use against the disease')
+});
+
+const locationDataSchema = z.object({
+  date: z.string().describe('Date of the document in YYYY-MM-DD format'),
+  place: z.string().describe('City or village name'),
+  min_temperature: z.number().nullable().describe('Minimum temperature in Celsius'),
+  max_temperature: z.number().nullable().describe('Maximum temperature in Celsius'),
+  precipitations: z.number().nullable().describe('Precipitations in mm'),
+  phenological_stage: z.string().nullable().describe('Stage of the phenology (BBCH code or description)'),
+  diseases: z.array(diseaseSchema).describe('List of diseases for this location')
+});
+
+const schema = z.object({
+  locations: z.array(locationDataSchema).describe('Array of location data extracted from the agricultural bulletin')
+});
 
 export const extractWithMuPDF = async (pdfPath: string): Promise<MuPDFResult> => {
   console.log('📖 Loading PDF with MuPDF...');
@@ -117,18 +136,18 @@ export async function runMuPDF(): Promise<void> {
       modelName: 'gpt-4o-mini',
       openAIApiKey: process.env.OPENAI_API_KEY!,
     });
+
+    const modelWithSchema = llm.withStructuredOutput(schema);
     const text = fs.readFileSync(path.join(outputDir, 'extracted_text.txt'), 'utf8');
 
     const message = new HumanMessage({
-      content: [
-        { type: 'text', text: `
-You are a data extraction specialist. Analyze the following Italian agricultural bulletin text and extract structured information about weather forecasts and disease risks for different locations.
+      content: `You are a data extraction specialist. Analyze the following Italian agricultural bulletin text and extract structured information about weather forecasts and disease risks for different locations.
 
 TEXT TO ANALYZE:
 ${text}
 
 EXTRACTION REQUIREMENTS:
-1. Extract data for EACH location (city/village) mentioned in the text
+1. **IMPORTANT**: Extract data for EVERY SINGLE location (city/village) mentioned in the weather forecast section - create one entry per location
 2. If information is missing for a field, use null
 3. For dates, use YYYY-MM-DD format
 4. For temperatures, extract numeric values only
@@ -136,51 +155,17 @@ EXTRACTION REQUIREMENTS:
 6. For phenological stages, look for BBCH codes or descriptive stages
 7. For diseases, extract ALL mentioned diseases with their risk levels and recommended products
 
-OUTPUT FORMAT - Return ONLY valid JSON array:
-[
-  {
-    "date": "YYYY-MM-DD",
-    "place": "Location Name",
-    "min_temperature": number,
-    "max_temperature": number,
-    "precipitations": number,
-    "phenological_stage": "BBCH code or stage description",
-    "diseases": [
-      {
-        "risk_level": "low" or "high",
-        "name": "disease name in Italian",
-        "products": ["product1", "product2"]
-      }
-    ]
-  }
-]
+EXAMPLE:
+If the text mentions multiple villages in the weather forecast section (such as "Riomaggiore", "Zeri", "Manarola", "Montemarcello", "Vernazza"), you must create separate entries for each village - one entry per village in the locations array.
 
-EXAMPLE OUTPUT:
-[
-  {
-    "date": "2025-05-21",
-    "place": "Riomaggiore",
-    "min_temperature": 15,
-    "max_temperature": 17,
-    "precipitations": 100,
-    "phenological_stage": "BBCH 65",
-    "diseases": [
-      {
-        "risk_level": "high",
-        "name": "peronospora",
-        "products": ["zeolite", "zolfo bagnabile"]
-      }
-    ]
-  }
-]
+Look carefully through the entire text for ALL location names related to the weather forcast and create a separate entry for each one, even if some information is missing for certain locations.
 
-IMPORTANT: Return ONLY the JSON array, no additional text or explanations.
-        ` },
-      ]
+Extract the data according to the provided schema.`
     });
-    const response = await llm.invoke([message]);
+
+    const response = await modelWithSchema.invoke([message]);
     // write the result in a json file
-    fs.writeFileSync(path.join(outputDir, 'extracted_information.json'), response.content.toString());
+    fs.writeFileSync(path.join(outputDir, 'extracted_information.json'), JSON.stringify(response.locations, null, 2));
 
   } catch (error) {
     console.log('MuPDF extraction error:', error);
