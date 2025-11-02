@@ -41,7 +41,7 @@ async function main(): Promise<void> {
       await runMultimodal();
       break;
     case 'mupdf':
-      await runMuPDF();
+      await runMuPDF('viticulture_downloads/Viticulture_IM_2021_03.pdf');
       break;
     case 'download':
       await downloadAgrometeoPDFs();

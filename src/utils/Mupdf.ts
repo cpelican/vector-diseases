@@ -5,14 +5,6 @@ import { z } from "zod";
 import { ChatOpenAI } from '@langchain/openai';
 interface MuPDFResult {
   text: string[];
-  images: Array<{
-    pageNumber: number;
-    imageIndex: number;
-    base64: string;
-    width: number;
-    height: number;
-    bbox: { x0: number; y0: number; x1: number; y1: number };
-  }>;
 }
 
 const diseaseSchema = z.object({
@@ -26,8 +18,8 @@ const locationDataSchema = z.object({
   place: z.string().describe('City or village name'),
   min_temperature: z.number().nullable().describe('Minimum temperature in Celsius'),
   max_temperature: z.number().nullable().describe('Maximum temperature in Celsius'),
-  precipitations: z.number().nullable().describe('Precipitations in mm'),
-  phenological_stage: z.string().nullable().describe('Stage of the phenology (BBCH code or description)'),
+  precipitations: z.number().nullable().describe('Precipitations in mm.'),
+  phenological_stages: z.array(z.string()).nullable().describe('List of stages of the phenology (BBCH code or description)'),
   diseases: z.array(diseaseSchema).describe('List of diseases for this location')
 });
 
@@ -43,7 +35,6 @@ export const extractWithMuPDF = async (pdfPath: string): Promise<MuPDFResult> =>
 
   const result: MuPDFResult = {
     text: [],
-    images: []
   };
 
   for (let pageNum = 0; pageNum < pageCount; pageNum++) {
@@ -58,29 +49,6 @@ export const extractWithMuPDF = async (pdfPath: string): Promise<MuPDFResult> =>
       }
     }
 
-    // Extract images from the page
-    const pixmap = page.toPixmap(mupdf.Matrix.scale(2, 2), mupdf.ColorSpace.DeviceRGB, false);
-    const imageData = pixmap.asPNG();
-
-    if (imageData && imageData.length > 0) {
-      const base64 = Buffer.from(imageData).toString('base64');
-      const bbox = page.getBounds();
-
-      result.images.push({
-        pageNumber: pageNum + 1,
-        imageIndex: result.images.length,
-        base64: base64,
-        width: pixmap.getWidth(),
-        height: pixmap.getHeight(),
-        bbox: {
-          x0: bbox[0],
-          y0: bbox[1],
-          x1: bbox[2],
-          y1: bbox[3]
-        }
-      });
-    }
-
     page.destroy();
   }
 
@@ -88,11 +56,11 @@ export const extractWithMuPDF = async (pdfPath: string): Promise<MuPDFResult> =>
   return result;
 }
 
-export async function runMuPDF(): Promise<void> {
+export async function runMuPDF(filePath: string): Promise<void> {
   console.log('📖 Running MuPDF (Image and Text Separation)...\n');
 
   try {
-    const result = await extractWithMuPDF('src/pdf/SP15.pdf');
+    const result = await extractWithMuPDF(filePath);
 
     console.log('=== MUPDF EXTRACTION RESULTS ===\n');
 
@@ -101,16 +69,6 @@ export async function runMuPDF(): Promise<void> {
     result.text.forEach((text, index) => {
       console.log(`\nPage ${index + 1} Text:`);
       console.log(text.substring(0, 300) + (text.length > 300 ? '...' : ''));
-    });
-
-    // Show image extraction results
-    console.log(`\n🖼️ IMAGE EXTRACTION (${result.images.length} images):`);
-    result.images.forEach((image, index) => {
-      console.log(`\nImage ${index + 1}:`);
-      console.log(`  Page: ${image.pageNumber}`);
-      console.log(`  Dimensions: ${image.width}x${image.height}`);
-      console.log(`  Bounding Box: (${image.bbox.x0}, ${image.bbox.y0}) to (${image.bbox.x1}, ${image.bbox.y1})`);
-      console.log(`  Base64 length: ${image.base64.length} characters`);
     });
 
     // Save results to files
@@ -123,13 +81,6 @@ export async function runMuPDF(): Promise<void> {
     fs.writeFileSync(path.join(outputDir, 'extracted_text.txt'), result.text.join('\n\n'));
     console.log(`\n💾 Text saved to: ${outputDir}/extracted_text.txt`);
 
-    // Save images to files
-    result.images.forEach((image, index) => {
-      const imageBuffer = Buffer.from(image.base64, 'base64');
-      const filename = `image_${image.pageNumber}_${index + 1}.png`;
-      fs.writeFileSync(path.join(outputDir, filename), imageBuffer);
-      console.log(`💾 Image saved to: ${outputDir}/${filename}`);
-    });
 
     // read the extracted_text.txt file and ask an llm to extract relevant informations and return them as a json object
     const llm = new ChatOpenAI({
@@ -144,21 +95,65 @@ export async function runMuPDF(): Promise<void> {
       content: `You are a data extraction specialist. Analyze the following Italian agricultural bulletin text and extract structured information about weather forecasts and disease risks for different locations.
 
 TEXT TO ANALYZE:
-${text}
+<text>${text}</text>
 
 EXTRACTION REQUIREMENTS:
-1. **IMPORTANT**: Extract data for EVERY SINGLE location (city/village) mentioned in the weather forecast section - create one entry per location
-2. If information is missing for a field, use null
-3. For dates, use YYYY-MM-DD format
-4. For temperatures, extract numeric values only
-5. For precipitations, extract numeric values in mm
-6. For phenological stages, look for BBCH codes or descriptive stages
-7. For diseases, extract ALL mentioned diseases with their risk levels and recommended products
+1. **LOCATION IDENTIFICATION**:
+   - PRIMARY: If specific villages/cities are mentioned in the weather forecast section, create separate entries for each
+   - SECONDARY: Look for the province in the bulletin title (e.g., "BOLLETTINO VITE n° X del DD/MM/YYYY -LA SPEZIA" → place = "La Spezia")
+   - IGNORE: Laboratory locations like "LABO-CAAR -Loc, Pallodola, 19038 Sarzana" - these are not weather forecast locations
+2. If information is missing for a field, use null (NOT 0 or empty string)
+3. For dates, use YYYY-MM-DD format. The date is the date of the document publication, not the date of the weather forecast.
+4. For temperatures, extract numeric values only. If no temperature values are mentioned in the text, use null (NOT 0)
+5. For precipitations, extract numeric values in mm. If no precipitation values are mentioned in the text, use null (NOT 0)
+6. For phenological stages, look for BBCH codes or descriptive stages. For instance, if the text mentions the 'BBCH 8, 10, e 12', the array should be as such: ["BBCH8", "BBCH10", "BBCH12"]. if the text mentions BBCH8-10, the array should be as such: ["BBCH8","BBCH10"]. If no stages are mentioned, add an empty array.
+7. For diseases, extract ALL mentioned diseases with their risk levels and recommended products. If no diseases are mentioned, add an empty array.
 
-EXAMPLE:
-If the text mentions multiple villages in the weather forecast section (such as "Riomaggiore", "Zeri", "Manarola", "Montemarcello", "Vernazza"), you must create separate entries for each village - one entry per village in the locations array.
+**RISK LEVEL DETERMINATION:**
+- **HIGH RISK** indicators: "sensibile", "critico", "pericoloso", "rischio elevato", "fase sensibile", "infezione primaria", "condizioni favorevoli", "sviluppo attivo", "presenza di", "attacco", "danni significativi", "intervento necessario", "trattamento consigliato"
+- **LOW RISK** indicators: "basso rischio", "condizioni non favorevoli", "non si consigliano interventi", "nessun intervento", "situazione sotto controllo", "assenza di", "non presente"
+- If the text mentions that a disease is in a "sensitive phase" or "fase sensibile" for infection, this indicates HIGH RISK
+- If the text mentions that conditions are not favorable or no treatment is recommended, this indicates LOW RISK
 
-Look carefully through the entire text for ALL location names related to the weather forcast and create a separate entry for each one, even if some information is missing for certain locations.
+**RISK LEVEL EXAMPLES:**
+- Text: "fase ritenuta sensibile per l'inizio dell'infezione" → Risk Level: "high"
+- Text: "non si consigliano interventi" → Risk Level: "low"
+- Text: "condizioni favorevoli allo sviluppo" → Risk Level: "high"
+- Text: "condizioni non sono state favorevoli" → Risk Level: "low"
+
+**CRITICAL: NULL VALUE HANDLING**
+- **NEVER use 0 for missing values** - always use null
+- Text mentions no temperature values → min_temperature: null, max_temperature: null (NEVER 0)
+
+- Text mentions no phenological stages → phenological_stages: [] (empty array, NOT null)
+- Text mentions no diseases → diseases: [] (empty array, NOT null)
+
+
+**LOCATION EXAMPLES:**
+- Title: "BOLLETTINO VITE n° 6 del 18/04/2019 -LA SPEZIA" → Primary location: "La Spezia"
+- Title: "BOLLETTINO VITE n° 3 del 15/03/2019 -GENOVA" → Primary location: "Genova"
+- If specific villages are mentioned in weather section: "Riomaggiore", "Portovenere" → Create separate entries for each village
+- IGNORE: "LABO-CAAR -Loc, Pallodola, 19038 Sarzana" (this is laboratory address, not weather location)
+
+**LOCATION PRIORITY:**
+1. First, identify the province from the bulletin title
+2. If specific villages/cities are mentioned in the weather forecast section, create additional entries for each
+3. Always ignore laboratory addresses and contact information
+
+**EXAMPLE OUTPUT FOR MISSING VALUES:**
+If the text does not mention any temperature or precipitation values, the output should be:
+{
+  "min_temperature": null,
+  "max_temperature": null,
+  "precipitations": null
+}
+
+NOT:
+{
+  "min_temperature": 0,
+  "max_temperature": 0,
+  "precipitations": 0
+}
 
 Extract the data according to the provided schema.`
     });
